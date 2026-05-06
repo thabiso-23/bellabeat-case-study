@@ -1,0 +1,189 @@
+---
+title: "bellabeat_case_study"
+author: "Thabiso Letlala"
+date: "2026-05-06"
+output: html_document
+---
+
+```{r}
+# Load the necessary packages
+library(tidyverse)
+library(lubridate)
+library(janitor)
+
+# Import the datasets
+daily_activity <- read_csv("dailyActivity_merged.csv")
+daily_sleep <- read_csv("sleepDay_merged.csv")
+weight_log <- read_csv("weightLogInfo_merged.csv")
+hourly_steps <- read_csv("hourlySteps_merged.csv")
+```
+```{r}
+# Standardize column names to lowercase snake_case
+daily_activity <- clean_names(daily_activity)
+daily_sleep <- clean_names(daily_sleep)
+weight_log <- clean_names(weight_log)
+hourly_steps <- clean_names(hourly_steps)
+
+# Check for duplicate rows in each dataset
+print(paste("Duplicates in Activity Data:", sum(duplicated(daily_activity))))
+print(paste("Duplicates in Sleep Data:", sum(duplicated(daily_sleep))))
+print(paste("Duplicates in Weight Log:", sum(duplicated(weight_log))))
+```
+```{r}
+# 1. Remove the 3 duplicate rows from the sleep dataset
+daily_sleep <- daily_sleep %>% 
+  distinct()
+
+# Verify they are gone
+print(paste("Duplicates remaining in Sleep Data:", sum(duplicated(daily_sleep))))
+
+# 2. Format the dates
+# Convert 'activity_date' to a Date format
+daily_activity <- daily_activity %>%
+  mutate(activity_date = mdy(activity_date))
+
+# Convert 'sleep_day' to a Date format (it currently has times attached like 12:00:00 AM)
+daily_sleep <- daily_sleep %>%
+  mutate(sleep_day = mdy_hms(sleep_day)) %>%
+  mutate(sleep_day = as.Date(sleep_day)) 
+
+# Convert 'activity_hour' to a Date-Time format
+hourly_steps <- hourly_steps %>%
+  mutate(activity_hour = mdy_hms(activity_hour))
+
+# 3. Check the cleaned data structure
+glimpse(daily_activity)
+```
+```{r}
+# Summary statistics for daily activity
+daily_activity %>%  
+  select(total_steps, total_distance, sedentary_minutes, calories) %>%
+  summary()
+
+# Summary statistics for sleep
+daily_sleep %>%  
+  select(total_sleep_records, total_minutes_asleep, total_time_in_bed) %>%
+  summary()
+```
+```{r}
+# Merge the daily activity and sleep datasets 
+# We are matching them by the user's ID and the Date
+merged_data <- merge(daily_activity, daily_sleep, 
+                     by.x = c("id", "activity_date"), 
+                     by.y = c("id", "sleep_day"))
+
+# Check how many rows our new merged dataset has
+glimpse(merged_data)
+```
+
+```{r}
+# 1. Prepare the Hourly Data
+hourly_summary <- hourly_steps %>%
+  mutate(hour_of_day = lubridate::hour(activity_hour)) %>%
+  group_by(hour_of_day) %>%
+  summarize(avg_steps = mean(step_total, na.rm = TRUE)) %>%
+  mutate(hour_of_day = sprintf("%02d:00", hour_of_day))
+
+# 2. Define a Custom Theme (Scaled & Centred for Preview Window)
+pub_theme <- theme_minimal(base_size = 11) +
+  theme(
+    # Changed hjust to 0.5 to centre titles and subtitles
+    plot.title = element_text(face = "bold", size = 13, hjust = 0.5, color = "#2C3E50"),
+    plot.subtitle = element_text(size = 10, hjust = 0.5, color = "#7F8C8D", margin = margin(b = 12)),
+    plot.background = element_rect(fill = "#F8F9FA", color = NA), 
+    panel.background = element_rect(fill = "#F8F9FA", color = NA),
+    panel.grid.major.x = element_blank(), 
+    panel.grid.minor = element_blank(),   
+    panel.grid.major.y = element_line(color = "#E0E0E0", linewidth = 0.5), 
+    axis.text = element_text(color = "#2C3E50"),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.title = element_text(face = "bold", color = "#2C3E50", margin = margin(t = 10))
+  )
+
+# 3. Plot 1: Total Steps vs. Calories Burned
+ggplot(data = merged_data, aes(x = total_steps, y = calories)) +
+  geom_point(color = "#E74C3C", alpha = 0.5, size = 2) +
+  geom_smooth(method = "lm", color = "#2C3E50", se = FALSE, linewidth = 1) +
+  labs(title = "More Steps Increase Calorific Burn",
+       subtitle = "Positive correlation between daily steps and calories burned",
+       x = "Total Daily Steps",
+       y = "Calories Burned") +
+  pub_theme
+
+# 4. Plot 2: Sedentary Minutes vs. Minutes Asleep
+ggplot(data = merged_data, aes(x = sedentary_minutes, y = total_minutes_asleep)) +
+  geom_point(color = "#3498DB", alpha = 0.5, size = 2) +
+  geom_smooth(method = "lm", color = "#2C3E50", se = FALSE, linewidth = 1) +
+  labs(title = "High Sedentary Time Reduces Sleep",
+       subtitle = "More inactive time correlates with fewer minutes asleep",
+       x = "Sedentary Minutes (per day)",
+       y = "Total Minutes Asleep") +
+  pub_theme
+
+# 5. Plot 3: Hourly Steps Bar Chart
+ggplot(data = hourly_summary, aes(x = hour_of_day, y = avg_steps)) +
+  geom_col(fill = "#2C3E50", width = 0.75) + 
+  labs(title = "Activity Peaks During Evening Hours",
+       subtitle = "Average user steps by hour of the day",
+       x = "Hour of Day",
+       y = "Average Steps") +
+  pub_theme
+```
+
+```{r}
+# 1. Prepare User Categorisation Data
+user_category_summary <- daily_activity %>%
+  group_by(id) %>%
+  summarise(avg_daily_steps = mean(total_steps, na.rm = TRUE)) %>%
+  mutate(user_type = case_when(
+    avg_daily_steps < 5000 ~ "Sedentary",
+    avg_daily_steps >= 5000 & avg_daily_steps < 7500 ~ "Lightly Active",
+    avg_daily_steps >= 7500 & avg_daily_steps < 10000 ~ "Fairly Active",
+    avg_daily_steps >= 10000 ~ "Very Active"
+  )) %>%
+  mutate(user_type = factor(user_type, levels = c("Sedentary", "Lightly Active", "Fairly Active", "Very Active"))) %>%
+  count(user_type) %>%
+  mutate(percentage = n / sum(n))
+
+# 2. Plot 4: Advanced User Categorisation (Lollipop Chart)
+ggplot(user_category_summary, aes(x = user_type, y = percentage)) +
+  geom_segment(aes(x = user_type, xend = user_type, y = 0, yend = percentage), color = "#BDC3C7", linewidth = 1.5) +
+  geom_point(color = "#2C3E50", size = 12) +
+  geom_text(aes(label = scales::percent(percentage, accuracy = 1)), color = "white", fontface = "bold", size = 4) +
+  scale_y_continuous(labels = scales::percent_format(), expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "User Segment Distribution by Average Steps",
+       subtitle = "Over 50% of the user base falls into the Lightly Active or Sedentary categories",
+       x = "",
+       y = "Percentage of Total Users") +
+  pub_theme +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5, face = "bold", size = 11))
+
+# 3. Prepare Day of the Week Data (The True Narrative)
+weekday_summary <- daily_activity %>%
+  mutate(day_of_week = weekdays(activity_date)) %>%
+  mutate(day_of_week = factor(day_of_week, levels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"))) %>%
+  group_by(day_of_week) %>%
+  summarise(avg_steps = mean(total_steps, na.rm = TRUE)) %>%
+  mutate(highlight = case_when(
+    day_of_week == "Saturday" ~ "Active Saturday",
+    day_of_week == "Sunday" ~ "Resting Sunday",
+    TRUE ~ "Standard Weekday"
+  ))
+
+# 4. Plot 5: Day of the Week Activity
+ggplot(weekday_summary, aes(x = day_of_week, y = avg_steps, fill = highlight)) +
+  geom_col(width = 0.6) +
+  scale_fill_manual(values = c("Active Saturday" = "#2ECC71", "Resting Sunday" = "#E74C3C", "Standard Weekday" = "#34495E"), guide = "none") +
+  geom_text(aes(label = scales::comma(round(avg_steps))), vjust = -0.5, fontface = "bold", color = "#2C3E50") +
+  geom_hline(yintercept = 10000, linetype = "dashed", color = "#E74C3C", linewidth = 0.8) +
+  annotate("text", x = 1.5, y = 10500, label = "Target: 10,000 Steps", color = "#E74C3C", fontface = "italic") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Activity Peaks on Saturday, Plummets on Sunday",
+       subtitle = "Saturdays show the highest step volume; Sundays act as rest days",
+       x = "",
+       y = "Average Steps") +
+  pub_theme +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5, face = "bold"))
+```
+
+

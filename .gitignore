@@ -47,3 +47,17 @@ po/*~
 
 # RStudio Connect folder
 rsconnect/
+
+# Ignore the entire datasets folder
+Datasets/
+
+# Ignore RStudio generated/system files
+.Rproj.user/
+*.Rproj
+.Rhistory
+.RData
+.Ruserdata
+
+# Ignore macOS system files
+.DS_Store
+
